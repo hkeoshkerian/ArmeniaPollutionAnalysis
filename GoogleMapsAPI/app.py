@@ -3,7 +3,9 @@ import os, csv, json, time, sys
 from datetime import datetime, timezone
 from typing import List, Dict, Any
 import requests
-from flask import Flask, jsonify, send_file, Response
+from flask import Flask, jsonify, send_file, request, Response
+from functools import wraps
+import base64
 from google.cloud import storage
 
 
@@ -27,6 +29,39 @@ FIELD_MASK = "routes.duration,routes.distanceMeters,routes.staticDuration,routes
 
 
 app = Flask(__name__)
+
+# --------------------------------------------
+# Basic Authentication Configuration
+# --------------------------------------------
+USERNAME = os.getenv("BASIC_AUTH_USERNAME")
+PASSWORD = os.getenv("BASIC_AUTH_PASSWORD")
+REALM = os.getenv("BASIC_AUTH_REALM", "Yerevan Traffic Monitor")
+
+if not USERNAME or not PASSWORD:
+    print("ERROR: BASIC_AUTH_USERNAME and BASIC_AUTH_PASSWORD must be set!", file=sys.stderr)
+    sys.exit(1)
+
+def check_auth(username, password):
+    """Check if username/password is valid"""
+    return username == USERNAME and password == PASSWORD
+
+def authenticate():
+    """Send 401 response to trigger browser login popup"""
+    return Response(
+        'Access denied. Please provide valid credentials.',
+        401,
+        {'WWW-Authenticate': f'Basic realm="{REALM}"'}
+    )
+
+def requires_auth(f):
+    """Decorator to protect routes with basic auth"""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        auth = request.authorization
+        if not auth or not check_auth(auth.username, auth.password):
+            return authenticate()
+        return f(*args, **kwargs)
+    return decorated
 
 # Initialize GCS client
 gcs_client = None
@@ -360,6 +395,7 @@ def trigger_poll():
 # Web portal
 # ----------------------------
 @app.route("/")
+@requires_auth
 def index():
     html = '''
 <!doctype html>
